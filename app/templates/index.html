@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GitHub Webhook Events</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+        }
+
+        .header {
+            text-align: center;
+            color: white;
+            margin-bottom: 30px;
+        }
+
+        .header h1 {
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            font-size: 1rem;
+            opacity: 0.9;
+        }
+
+        .events-container {
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.1);
+            padding: 30px;
+            min-height: 400px;
+        }
+
+        .status {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 20px;
+            padding-bottom: 15px;
+            border-bottom: 2px solid #f0f0f0;
+        }
+
+        .status-indicator {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.9rem;
+            color: #666;
+        }
+
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #10b981;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .event-list {
+            list-style: none;
+        }
+
+        .event-item {
+            padding: 18px;
+            margin-bottom: 12px;
+            border-radius: 8px;
+            background: #f9fafb;
+            border-left: 4px solid #667eea;
+            transition: transform 0.2s, box-shadow 0.2s;
+            animation: slideIn 0.3s ease-out;
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateX(-20px);
+            }
+            to {
+                opacity: 1;
+                transform: translateX(0);
+            }
+        }
+
+        .event-item:hover {
+            transform: translateX(5px);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+        }
+
+        .event-item.push {
+            border-left-color: #3b82f6;
+        }
+
+        .event-item.pull_request {
+            border-left-color: #8b5cf6;
+        }
+
+        .event-item.merge {
+            border-left-color: #10b981;
+        }
+
+        .event-message {
+            font-size: 1rem;
+            color: #1f2937;
+            line-height: 1.6;
+        }
+
+        .event-author {
+            font-weight: 600;
+            color: #667eea;
+        }
+
+        .event-branch {
+            font-weight: 500;
+            color: #4b5563;
+        }
+
+        .event-time {
+            font-size: 0.85rem;
+            color: #9ca3af;
+            margin-top: 8px;
+            display: block;
+        }
+
+        .no-events {
+            text-align: center;
+            padding: 60px 20px;
+            color: #9ca3af;
+        }
+
+        .no-events svg {
+            width: 80px;
+            height: 80px;
+            margin-bottom: 20px;
+            opacity: 0.5;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #9ca3af;
+        }
+
+        .error {
+            background: #fee2e2;
+            color: #991b1b;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            border-left: 4px solid #dc2626;
+        }
+
+        .new-event-badge {
+            display: inline-block;
+            background: #10b981;
+            color: white;
+            font-size: 0.75rem;
+            padding: 2px 8px;
+            border-radius: 12px;
+            margin-left: 8px;
+            animation: fadeIn 0.5s ease-out;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🔔 GitHub Webhook Events</h1>
+            <p>Real-time monitoring of repository activities</p>
+        </div>
+
+        <div class="events-container">
+            <div class="status">
+                <h2 style="color: #1f2937; font-size: 1.3rem;">Recent Activity</h2>
+                <div class="status-indicator">
+                    <span class="status-dot"></span>
+                    <span>Auto-refreshing every 15s</span>
+                </div>
+            </div>
+
+            <div id="error-message"></div>
+            <div id="events-list" class="loading">Loading events...</div>
+        </div>
+    </div>
+
+    <script>
+        // Track displayed events to prevent duplicates
+        const displayedEvents = new Set();
+        let lastFetchTime = null;
+
+        /**
+         * Format timestamp to human-readable format
+         * Format: "29th January 2026 - 10:30 AM UTC"
+         * 
+         * @param {string} isoString - ISO 8601 timestamp string
+         * @returns {string} Formatted date string
+         */
+        function formatTimestamp(isoString) {
+            const date = new Date(isoString);
+            
+            // Get day with ordinal suffix (1st, 2nd, 3rd, etc.)
+            const day = date.getUTCDate();
+            const ordinal = getOrdinalSuffix(day);
+            
+            // Get month name
+            const monthNames = [
+                'January', 'February', 'March', 'April', 'May', 'June',
+                'July', 'August', 'September', 'October', 'November', 'December'
+            ];
+            const month = monthNames[date.getUTCMonth()];
+            
+            // Get year
+            const year = date.getUTCFullYear();
+            
+            // Get time in 12-hour format
+            let hours = date.getUTCHours();
+            const minutes = date.getUTCMinutes().toString().padStart(2, '0');
+            const ampm = hours >= 12 ? 'PM' : 'AM';
+            hours = hours % 12 || 12; // Convert to 12-hour format
+            
+            // Format: "29th January 2026 - 10:30 AM UTC"
+            return `${day}${ordinal} ${month} ${year} - ${hours}:${minutes} ${ampm} UTC`;
+        }
+
+        /**
+         * Get ordinal suffix for day (st, nd, rd, th)
+         * 
+         * @param {number} day - Day of month (1-31)
+         * @returns {string} Ordinal suffix
+         */
+        function getOrdinalSuffix(day) {
+            if (day > 3 && day < 21) return 'th';
+            switch (day % 10) {
+                case 1: return 'st';
+                case 2: return 'nd';
+                case 3: return 'rd';
+                default: return 'th';
+            }
+        }
+
+        /**
+         * Format event message based on action type
+         * 
+         * @param {Object} event - Event object from API
+         * @returns {string} HTML string for event message
+         */
+        function formatEventMessage(event) {
+            const author = `<span class="event-author">${escapeHtml(event.author)}</span>`;
+            const fromBranch = event.from_branch ? `<span class="event-branch">"${escapeHtml(event.from_branch)}"</span>` : '';
+            const toBranch = `<span class="event-branch">"${escapeHtml(event.to_branch)}"</span>`;
+            const timestamp = formatTimestamp(event.timestamp);
+            
+            // Check if this is a new event (within last 30 seconds)
+            const eventTime = new Date(event.timestamp);
+            const now = new Date();
+            const isNew = (now - eventTime) < 30000;
+            const newBadge = isNew ? '<span class="new-event-badge">NEW</span>' : '';
+
+            let message = '';
+            
+            if (event.action_type === 'push') {
+                // Format: {author} pushed to {to_branch} on {timestamp}
+                message = `${author} pushed to ${toBranch}${newBadge}`;
+            } else if (event.action_type === 'pull_request') {
+                // Format: {author} submitted a pull request from {from_branch} to {to_branch} on {timestamp}
+                message = `${author} submitted a pull request from ${fromBranch} to ${toBranch}${newBadge}`;
+            } else if (event.action_type === 'merge') {
+                // Format: {author} merged branch {from_branch} to {to_branch} on {timestamp}
+                message = `${author} merged branch ${fromBranch} to ${toBranch}${newBadge}`;
+            }
+
+            return `
+                <div class="event-message">${message}</div>
+                <span class="event-time">${timestamp}</span>
+            `;
+        }
+
+        /**
+         * Escape HTML to prevent XSS attacks
+         * 
+         * @param {string} text - Text to escape
+         * @returns {string} Escaped text
+         */
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        /**
+         * Generate unique key for event to track duplicates
+         * 
+         * @param {Object} event - Event object
+         * @returns {string} Unique event key
+         */
+        function getEventKey(event) {
+            return `${event.action_type}-${event.request_id}`;
+        }
+
+        /**
+         * Fetch events from API
+         * Uses 'since' parameter to only fetch new events after initial load
+         */
+        async function fetchEvents() {
+            try {
+                // Build URL with query parameters
+                let url = '/webhook/events?limit=50';
+                
+                // After first fetch, only get events newer than last fetch
+                if (lastFetchTime) {
+                    url += `&since=${lastFetchTime}`;
+                }
+
+                const response = await fetch(url);
+                
+                if (!response.ok) {
+                    throw new Error('Failed to fetch events');
+                }
+
+                const events = await response.json();
+                
+                // Update last fetch time to current time
+                lastFetchTime = new Date().toISOString();
+                
+                displayEvents(events);
+                clearError();
+            } catch (error) {
+                console.error('Error fetching events:', error);
+                showError('Failed to load events. Please check if MongoDB is running and the server is accessible.');
+            }
+        }
+
+        /**
+         * Display events in the UI
+         * Prevents duplicate display and maintains sort order
+         * 
+         * @param {Array} newEvents - Array of event objects from API
+         */
+        function displayEvents(newEvents) {
+            const eventsList = document.getElementById('events-list');
+            
+            // Filter out events we've already displayed
+            const uniqueNewEvents = newEvents.filter(event => {
+                const key = getEventKey(event);
+                if (displayedEvents.has(key)) {
+                    return false;
+                }
+                displayedEvents.add(key);
+                return true;
+            });
+
+            // If this is the first load and no events exist
+            if (displayedEvents.size === 0 && newEvents.length === 0) {
+                eventsList.innerHTML = `
+                    <div class="no-events">
+                        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" 
+                                  d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"></path>
+                        </svg>
+                        <h3>No events yet</h3>
+                        <p>Webhook events will appear here when they are received</p>
+                    </div>
+                `;
+                return;
+            }
+
+            // If there are new events to display
+            if (uniqueNewEvents.length > 0) {
+                // Get existing list or create new one
+                let existingList = eventsList.querySelector('.event-list');
+                
+                if (!existingList) {
+                    existingList = document.createElement('ul');
+                    existingList.className = 'event-list';
+                    eventsList.innerHTML = '';
+                    eventsList.appendChild(existingList);
+                }
+
+                // Prepend new events to the top (most recent first)
+                uniqueNewEvents.reverse().forEach(event => {
+                    const li = document.createElement('li');
+                    li.className = `event-item ${event.action_type}`;
+                    li.innerHTML = formatEventMessage(event);
+                    existingList.insertBefore(li, existingList.firstChild);
+                });
+
+                // Limit displayed events to 50 to prevent memory issues
+                while (existingList.children.length > 50) {
+                    existingList.removeChild(existingList.lastChild);
+                }
+            }
+        }
+
+        /**
+         * Show error message to user
+         * 
+         * @param {string} message - Error message to display
+         */
+        function showError(message) {
+            const errorDiv = document.getElementById('error-message');
+            errorDiv.innerHTML = `<div class="error">${escapeHtml(message)}</div>`;
+        }
+
+        /**
+         * Clear error message
+         */
+        function clearError() {
+            const errorDiv = document.getElementById('error-message');
+            errorDiv.innerHTML = '';
+        }
+
+        // Initial fetch on page load
+        fetchEvents();
+
+        // Poll for new events every 15 seconds (15000 milliseconds)
+        setInterval(fetchEvents, 15000);
+    </script>
+</body>
+</html>
